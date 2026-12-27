@@ -25,7 +25,7 @@ priv fn outcome(value: str, from: str, to: str) -> str {
         InvalidNumber { input } => "invalid:$input",
         UnknownUnit { input } => "unknown:$input",
         AmbiguousUnit { input, .. } => "ambiguous:$input",
-        DimensionMismatch { from, to, from_dimension, to_dimension } => "mismatch:$from $to ${from_dimension.name()} ${to_dimension.name()}",
+        DimensionMismatch { from: a, to: b, from_dimension, to_dimension } => "mismatch:$a $b ${from_dimension.name()} ${to_dimension.name()}",
     }
 }
 
