@@ -43,7 +43,7 @@ export PATH="$HOME/.blood/bin:$PATH"
 blood pkg fetch
 blood check
 blood test
-blood build units_cli.main -o ./units
+blood build units_cli.main -o ./build/units
 ```
 
 `workspace.blood` pins the toolchain to `0.0.24`, the version this was built and tested with. The workspace has two members: `units/` (the library) and `cli/` (the command).
@@ -51,25 +51,25 @@ blood build units_cli.main -o ./units
 ## CLI
 
 ```text
-$ ./units convert 10 km mi
+$ ./build/units convert 10 km mi
 6.213712 mi
-$ ./units convert 98.6 F C
+$ ./build/units convert 98.6 F C
 37 °C
-$ ./units convert 1 imp-gal l
+$ ./build/units convert 1 imp-gal l
 4.54609 L
-$ ./units convert 1 us-gal l
+$ ./build/units convert 1 us-gal l
 3.785411784 L
-$ ./units convert 1536 MiB GiB
+$ ./build/units convert 1536 MiB GiB
 1.5 GiB
-$ ./units convert 1536 MiB          # no target: pick a readable unit
+$ ./build/units convert 1536 MiB          # no target: pick a readable unit
 1.5 GiB
-$ ./units convert 1 m ft --decimals 3
+$ ./build/units convert 1 m ft --decimals 3
 3.281 ft
-$ ./units convert 10 km mi --json
+$ ./build/units convert 10 km mi --json
 {"value":"10","from":"km","to":"mi","dimension":"length","result":6.213712,"text":"6.213712 mi","exact":"78125/12573"}
-$ ./units convert 1 kg m
+$ ./build/units convert 1 kg m
 units: cannot convert kg (mass) to m (length)
-$ ./units list length
+$ ./build/units list length
 length (base unit: m)
   mm        mm         millimetre            1 mm = 0.001 m
   ...

@@ -38,17 +38,17 @@ jobs:
         run: blood test
 
       - name: Build
-        run: blood build units_cli.main -o ./units
+        run: blood build units_cli.main -o ./build/units
 
       - name: CLI smoke test
         run: |
           set -eu
-          test "$(./units convert 10 km mi)" = "6.213712 mi"
-          test "$(./units convert 98.6 F C)" = "37 °C"
-          test "$(./units convert 1 imp-gal l)" = "4.54609 L"
-          test "$(./units convert 1536 MiB GiB)" = "1.5 GiB"
-          ./units list length
-          ./units convert -40 C F --json | python3 -m json.tool
-          ./units --help > /dev/null
-          if ./units convert 1 kg m; then echo "expected a dimension mismatch to fail"; exit 1; fi
-          if ./units convert abc m km; then echo "expected an invalid number to fail"; exit 1; fi
+          test "$(./build/units convert 10 km mi)" = "6.213712 mi"
+          test "$(./build/units convert 98.6 F C)" = "37 °C"
+          test "$(./build/units convert 1 imp-gal l)" = "4.54609 L"
+          test "$(./build/units convert 1536 MiB GiB)" = "1.5 GiB"
+          ./build/units list length
+          ./build/units convert -40 C F --json | python3 -m json.tool
+          ./build/units --help > /dev/null
+          if ./build/units convert 1 kg m; then echo "expected a dimension mismatch to fail"; exit 1; fi
+          if ./build/units convert abc m km; then echo "expected an invalid number to fail"; exit 1; fi
