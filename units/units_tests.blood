@@ -1,0 +1,238 @@
+namespace units
+
+/// The exact result of converting `value` from `from` to `to`, as a decimal with up to 12
+/// digits after the point.
+priv fn conv(value: str, from: str, to: str) -> str fails { InvalidNumber, UnknownUnit, AmbiguousUnit, DimensionMismatch } {
+    format_number_trimmed(convert_text(value, from, to)?, 12)
+}
+
+/// The exact result as a canonical fraction, such as `"5/9"`.
+priv fn ratio(value: str, from: str, to: str) -> str fails { InvalidNumber, UnknownUnit, AmbiguousUnit, DimensionMismatch } {
+    convert_text(value, from, to)?.to_str()
+}
+
+/// What `lookup(s)` did: `ok:<id>`, `unknown:<input>` or `ambiguous:<choices>`.
+priv fn found(s: str) -> str {
+    try { "ok:${lookup(s)?.id}" } catch {
+        UnknownUnit { input } => "unknown:$input",
+        AmbiguousUnit { choices, .. } => "ambiguous:${std.text.join(choices, ",")}",
+    }
+}
+
+/// What `convert_text` did, naming the failure when it failed.
+priv fn outcome(value: str, from: str, to: str) -> str {
+    try { "ok:${conv(value, from, to)?}" } catch {
+        InvalidNumber { input } => "invalid:$input",
+        UnknownUnit { input } => "unknown:$input",
+        AmbiguousUnit { input, .. } => "ambiguous:$input",
+        DimensionMismatch { from, to, from_dimension, to_dimension } => "mismatch:$from $to ${from_dimension.name()} ${to_dimension.name()}",
+    }
+}
+
+priv fn num(s: str) -> rational.Rational fails { InvalidNumber } {
+    parse_value(s)?
+}
+
+test "length conversions use the 1959 international yard" {
+    assert conv("1", "mi", "km")? == "1.609344"
+    assert conv("1", "in", "mm")? == "25.4"
+    assert conv("1", "ft", "m")? == "0.3048"
+    assert conv("1", "yd", "m")? == "0.9144"
+    assert conv("1", "mi", "ft")? == "5280"
+    assert conv("1", "nmi", "m")? == "1852"
+    assert conv("1", "km", "cm")? == "100000"
+    assert conv("10", "km", "mi")? == "6.213711922373"
+    assert ratio("10", "km", "mi")? == "78125/12573"
+}
+
+test "temperature conversions are exact" {
+    assert conv("100", "C", "F")? == "212"
+    assert conv("100", "C", "K")? == "373.15"
+    assert conv("212", "F", "K")? == "373.15"
+    assert conv("-40", "C", "F")? == "-40"
+    assert conv("-40", "F", "C")? == "-40"
+    assert conv("98.6", "F", "C")? == "37"
+    assert conv("0", "K", "C")? == "-273.15"
+    assert conv("0", "K", "F")? == "-459.67"
+    assert ratio("1", "F", "C")? == "-155/9"
+}
+
+test "mass conversions use the international pound" {
+    assert conv("1", "lb", "kg")? == "0.45359237"
+    assert conv("16", "oz", "lb")? == "1"
+    assert conv("1", "st", "lb")? == "14"
+    assert conv("1", "t", "kg")? == "1000"
+    assert conv("1", "kg", "mg")? == "1000000"
+    assert conv("1", "oz", "g")? == "28.349523125"
+}
+
+test "US and imperial gallons differ" {
+    assert conv("1", "us-gal", "l")? == "3.785411784"
+    assert conv("1", "imp-gal", "l")? == "4.54609"
+    assert conv("1", "imp-gal", "ml")? == "4546.09"
+    assert ratio("1", "imp-gal", "us-gal")? == "568261250/473176473"
+    assert conv("1", "imp-gal", "us-gal")? == "1.200949925505"
+    assert conv("1", "us-gal", "us-fl-oz")? == "128"
+    assert conv("1", "imp-gal", "imp-fl-oz")? == "160"
+    assert conv("1", "us-tbsp", "us-tsp")? == "3"
+    assert conv("1", "us-cup", "ml")? == "236.5882365"
+    assert conv("1", "imp-pt", "ml")? == "568.26125"
+    assert conv("1", "us-pt", "ml")? == "473.176473"
+    assert conv("1", "us-tsp", "ml")? == "4.92892159375"
+    assert conv("1", "m3", "l")? == "1000"
+}
+
+test "data sizes keep decimal, binary, bits and bytes apart" {
+    assert conv("1", "KiB", "B")? == "1024"
+    assert conv("1", "kB", "B")? == "1000"
+    assert conv("1536", "MiB", "GiB")? == "1.5"
+    assert conv("1", "GB", "MB")? == "1000"
+    assert conv("1", "TiB", "GiB")? == "1024"
+    assert conv("1", "B", "bit")? == "8"
+    assert conv("1", "MB", "Mb")? == "8"
+    assert conv("1", "GiB", "GB")? == "1.073741824"
+}
+
+test "round trips return the starting value exactly" {
+    let pairs: Vec<(str, str)> = [("km", "mi"), ("F", "C"), ("C", "K"), ("lb", "kg"), ("us-gal", "imp-gal"), ("us-tsp", "imp-fl-oz"), ("MiB", "kB"), ("oz", "st"), ("nmi", "yd")]
+    let values: Vec<str> = ["0", "1", "-17.5", "98.6", "1/3", "123456789.123456789"]
+    for p in pairs {
+        for v in values {
+            let start = num(v)?
+            let there = convert(start, p.0, p.1)?
+            let back = convert(there, p.1, p.0)?
+            assert back == start
+        }
+    }
+}
+
+test "different dimensions are refused" {
+    assert outcome("1", "kg", "m") == "mismatch:kg m mass length"
+    assert outcome("1", "C", "B") == "mismatch:C B temperature data"
+    let e = DimensionMismatch { from: "C", to: "MB", from_dimension: .Temperature, to_dimension: .Data }
+    assert e.message() == "cannot convert C (temperature) to MB (data)"
+    assert outcome("1", "l", "kg") == "mismatch:l kg volume mass"
+}
+
+test "unknown units are refused" {
+    assert found("furlong") == "unknown:furlong"
+    assert found("") == "unknown:"
+    assert found("  ") == "unknown:  "
+    assert outcome("1", "km", "parsec") == "unknown:parsec"
+    assert outcome("1", "parsec", "km") == "unknown:parsec"
+    assert UnknownUnit { input: "x" }.message() == "unknown unit \"x\" (run `units list` to see supported units)"
+}
+
+test "aliases and case" {
+    assert lookup("kilometers")?.id == "km"
+    assert lookup("kilometres")?.id == "km"
+    assert lookup("KM")?.id == "km"
+    assert lookup("Kilometre")?.id == "km"
+    assert lookup("feet")?.id == "ft"
+    assert lookup("lbs")?.id == "lb"
+    assert lookup("Pounds")?.id == "lb"
+    assert lookup("°C")?.id == "C"
+    assert lookup("celsius")?.id == "C"
+    assert lookup("Fahrenheit")?.id == "F"
+    assert lookup("k")?.id == "K"
+    assert lookup("us gallon")?.id == "us-gal"
+    assert lookup("Imperial_Gallons")?.id == "imp-gal"
+    assert lookup("US fl. oz.")?.id == "us-fl-oz"
+    assert lookup("tsp")?.id == "us-tsp"
+    assert lookup("mL")?.id == "ml"
+    assert lookup("L")?.id == "l"
+    assert lookup("m³")?.id == "m3"
+    assert lookup("Megabytes")?.id == "MB"
+    assert lookup("gibibytes")?.id == "GiB"
+}
+
+test "bits and bytes stay distinct" {
+    assert lookup("MB")?.id == "MB"
+    assert lookup("Mb")?.id == "Mbit"
+    assert lookup("b")?.id == "bit"
+    assert lookup("B")?.id == "B"
+    assert lookup("megabits")?.id == "Mbit"
+    assert found("mb") == "ambiguous:Mb,MB"
+    assert found("MM") == "ambiguous:mm"
+    assert found("kib") == "ambiguous:KiB"
+}
+
+test "bare volume names that differ between US and imperial are ambiguous" {
+    assert found("gal") == "ambiguous:us-gal,imp-gal"
+    assert found("Pints") == "ambiguous:us-pt,imp-pt"
+    assert found("fl oz") == "ambiguous:us-fl-oz,imp-fl-oz"
+    assert found("cup") == "ambiguous:us-cup,imp-cup"
+    assert outcome("1", "gal", "l") == "ambiguous:gal"
+    assert AmbiguousUnit { input: "gal", choices: ["us-gal", "imp-gal"] }.message() == "ambiguous unit \"gal\": write us-gal or imp-gal"
+}
+
+test "every id looks up its own unit" {
+    for u in all() {
+        assert lookup(u.id)?.id == u.id
+        for s in u.symbols {
+            assert lookup(s)?.id == u.id
+        }
+        for n in u.names {
+            assert lookup(n)?.id == u.id
+        }
+    }
+}
+
+test "list groups units by dimension" {
+    assert list(.Length).len() == 9
+    assert list(.Mass).len() == 7
+    assert list(.Volume).len() == 15
+    assert list(.Temperature).len() == 3
+    assert list(.Data).len() == 14
+    let total: u64 = 0
+    for d in dimensions() { total += list(d).len() }
+    assert total == all().len()
+    assert Dimension.parse("Length")? == .Length
+    assert Dimension.parse("data")? == .Data
+    let bad = try { Dimension.parse("speed")?.name() } catch { UnknownDimension { input } => "unknown:$input" }
+    assert bad == "unknown:speed"
+}
+
+test "formatting with decimals and symbols" {
+    let gib = lookup("GiB")?
+    assert format(num("1.5")?, gib, 2) == "1.50 GiB"
+    assert format(num("2.5")?, gib, 0) == "3 GiB"
+    assert format(num("-2.5")?, gib, 0) == "-3 GiB"
+    assert format(num("-0.001")?, gib, 2) == "0.00 GiB"
+    assert format_number(num("1/3")?, 4) == "0.3333"
+    assert format_number(num("2/3")?, 4) == "0.6667"
+    assert format_number_trimmed(num("1.5000")?, 6) == "1.5"
+    assert format_number_trimmed(num("2")?, 6) == "2"
+    assert format_number_trimmed(num("-0.0000001")?, 6) == "0"
+    assert format_number_trimmed(num("100")?, 0) == "100"
+    assert format_trimmed(num("37")?, lookup("C")?, 2) == "37 °C"
+    assert format(num("1")?, lookup("us-gal")?, 1) == "1.0 US gal"
+}
+
+test "best unit picks a readable size" {
+    let mib = lookup("MiB")?
+    assert format_best(num("1536")?, mib, 2) == "1.5 GiB"
+    assert format_best(num("0.5")?, mib, 2) == "512 KiB"
+    assert format_best(num("1500")?, lookup("m")?, 2) == "1.5 km"
+    assert format_best(num("0.25")?, lookup("m")?, 2) == "25 cm"
+    assert format_best(num("1500")?, lookup("kB")?, 2) == "1.5 MB"
+    assert format_best(num("2048")?, lookup("B")?, 2) == "2 KiB"
+    assert format_best(num("0.001")?, lookup("mm")?, 3) == "0.001 mm"
+    assert format_best(num("-2000")?, lookup("g")?, 2) == "-2 kg"
+    assert format_best(num("48")?, lookup("us-tsp")?, 2) == "1 US cup"
+    assert format_best(num("98.6")?, lookup("F")?, 1) == "98.6 °F"
+    assert format_best(num("0")?, mib, 2) == "0 MiB"
+}
+
+test "invalid numbers are refused" {
+    let bad: Vec<str> = ["", "abc", "1.2.3", "nan", "inf", "1e", "1,000", "1_000", " 5", "--5", "0x10", "1/0", "1e999", "1e31"]
+    for s in bad {
+        assert outcome(s, "m", "km") == "invalid:$s"
+    }
+    assert parse_value("1e30")?.is_int()
+    assert parse_value("-40")? == rational.Rational.from_i64(-40)
+    assert parse_value("+5")? == rational.Rational.from_i64(5)
+    assert parse_value(".5")?.to_str() == "1/2"
+    assert parse_value("1.5e-3")?.to_str() == "3/2000"
+    assert InvalidNumber { input: "x" }.message() == "invalid number \"x\""
+}
