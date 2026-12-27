@@ -1,0 +1,258 @@
+/// The `units` command: converts values, lists units and describes one unit.
+namespace units_cli
+
+pub const VERSION: str = "0.1.0"
+
+pub const USAGE: str = """
+    units: convert and format length, mass, volume, temperature and data sizes
+
+    Usage:
+      units convert <value> <from> [<to> | auto] [--decimals N] [--json]
+      units list [length | mass | volume | temperature | data] [--json]
+      units info <unit> [--json]
+      units --help | --version
+
+    Commands:
+      convert   Convert a value. With no <to>, or with "auto", pick a readable unit
+                from the same family (1536 MiB shows as 1.5 GiB).
+      list      List supported units with their ids, symbols, names and factors.
+      info      Show one unit and every spelling it accepts.
+
+    Options:
+      -d, --decimals N   Print exactly N digits after the point (0 to 30). Without it,
+                         results are rounded to 6 digits and trailing zeros removed.
+      --json             Print JSON on standard output, errors included.
+      -h, --help         Print this help.
+      -V, --version      Print the version.
+
+    Examples:
+      units convert 10 km mi
+      units convert 98.6 F C
+      units convert 1 imp-gal l
+      units convert 1536 MiB GiB
+      units convert 1536 MiB
+      units convert 2 "us fl oz" ml --decimals 2
+      units list length --json
+
+    Volume units that differ between US customary and imperial need a prefix:
+    us-gal or imp-gal, us-pt or imp-pt, and so on. Quote spellings with spaces.
+
+    Exit status: 0 on success, 1 for bad input (an invalid number, an unknown or
+    ambiguous unit, or units of different dimensions), 2 for a usage error.
+    """
+
+/// What one run printed and its exit status.
+pub struct Outcome {
+    pub code: u8
+    pub out: str = ""
+    pub err: str = ""
+}
+
+/// The parsed command line.
+priv struct Args {
+    positionals: Vec<str> = []
+    json: bool = false
+    help: bool = false
+    version: bool = false
+    decimals: Option<u64> = .None
+    problem: str = ""
+}
+
+priv fn parse_args(args: Vec<str>) -> Args {
+    let a = Args {}
+    let i: u64 = 0
+    while i < args.len() {
+        let t = args[i].clone()
+        i += 1
+        if t == "--json" {
+            a.json = true
+        } else if t == "-h" || t == "--help" {
+            a.help = true
+        } else if t == "-V" || t == "--version" {
+            a.version = true
+        } else if t == "-d" || t == "--decimals" || t.starts_with("--decimals=") {
+            let value: str = if t.starts_with("--decimals=") { t["--decimals=".len()..].clone() } else if i < args.len() { args[i].clone() } else { "" }
+            if !t.starts_with("--decimals=") && i < args.len() { i += 1 }
+            let n = std.num.parse_u64(value) ?? (units.MAX_DECIMALS + 1)
+            if n > units.MAX_DECIMALS {
+                if a.problem.is_empty() { a.problem = "--decimals takes a whole number from 0 to ${units.MAX_DECIMALS}" }
+            } else {
+                a.decimals = .Some(n)
+            }
+        } else if t.starts_with("-") && t.len() > 1 && !looks_numeric(t) {
+            if a.problem.is_empty() { a.problem = "unknown option \"$t\"" }
+        } else {
+            a.positionals.push(t)
+        }
+    }
+    a
+}
+
+/// A leading `-` followed by a digit or a dot is a negative number, not an option.
+priv fn looks_numeric(t: str) -> bool {
+    t.len() > 1 && (std.text.is_ascii_digit(t.byte(1)) || t.byte(1) == '.')
+}
+
+/// Runs the command line `args` (without the program name) and returns what to print.
+pub fn run(args: Vec<str>) -> Outcome {
+    let a = parse_args(args)
+    if a.help { return Outcome { code: 0, out: USAGE } }
+    if a.version { return Outcome { code: 0, out: "units $VERSION\n" } }
+    if !a.problem.is_empty() { return usage_error(a.problem, a.json) }
+    let Some(cmd) = a.positionals.get_cloned(0) else { return usage_error("missing command", a.json) }
+    let rest = a.positionals.slice(1, a.positionals.len())
+    if cmd == "help" { return Outcome { code: 0, out: USAGE } }
+    if cmd == "convert" { return convert_cmd(rest, a.decimals, a.json) }
+    if cmd == "list" { return list_cmd(rest, a.json) }
+    if cmd == "info" { return info_cmd(rest, a.json) }
+    usage_error("unknown command \"$cmd\"", a.json)
+}
+
+priv fn usage_error(msg: str, json: bool) -> Outcome {
+    if json { return Outcome { code: 2, out: error_json("usage", msg) } }
+    Outcome { code: 2, err: "units: $msg\nRun `units --help` for usage.\n" }
+}
+
+priv fn input_error(code: str, msg: str, json: bool) -> Outcome {
+    if json { return Outcome { code: 1, out: error_json(code, msg) } }
+    Outcome { code: 1, err: "units: $msg\n" }
+}
+
+priv fn error_json(code: str, msg: str) -> str {
+    "{\"error\":{\"code\":${q(code)},\"message\":${q(msg)}}}\n"
+}
+
+/// `s` as a quoted JSON string.
+priv fn q(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    std.json.push_str(mut b, s)
+    b.to_str() ?? "\"\""
+}
+
+priv fn q_list(xs: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for x in xs { parts.push(q(x)) }
+    "[${std.text.join(parts, ",")}]"
+}
+
+priv fn convert_cmd(rest: Vec<str>, decimals: Option<u64>, json: bool) -> Outcome {
+    if rest.len() < 2 { return usage_error("convert needs <value> <from> [<to>]", json) }
+    if rest.len() > 3 { return usage_error("convert takes <value> <from> [<to>]; quote units with spaces, such as \"fl oz\"", json) }
+    let value_text = rest[0].clone()
+    let to_text = rest.get_cloned(2) ?? "auto"
+    try {
+        let value = units.parse_value(value_text)?
+        let from = units.lookup(rest[1])?
+        let to = if std.text.ascii_lower_str(to_text) == "auto" { units.best_unit(value, from) } else { units.lookup(to_text)? }
+        let result = units.convert_units(value, from, to)?
+        let shown = match decimals {
+            .Some(d) => units.format_number(result, d),
+            .None => units.format_number_trimmed(result, 6),
+        }
+        if json {
+            let exact = result.to_exact_decimal_str() ?? result.to_str()
+            let out = "{\"value\":${q(value_text)},\"from\":${q(from.id)},\"to\":${q(to.id)},\"dimension\":${q(from.dimension.name())},\"result\":$shown,\"text\":${q("$shown ${to.symbol}")},\"exact\":${q(exact)}}\n"
+            Outcome { code: 0, out }
+        } else {
+            Outcome { code: 0, out: "$shown ${to.symbol}\n" }
+        }
+    } catch {
+        units.InvalidNumber { input } => input_error("invalid_number", units.InvalidNumber { input }.message(), json),
+        units.UnknownUnit { input } => input_error("unknown_unit", units.UnknownUnit { input }.message(), json),
+        units.AmbiguousUnit { input, choices } => input_error("ambiguous_unit", units.AmbiguousUnit { input, choices }.message(), json),
+        units.DimensionMismatch { from, to, from_dimension, to_dimension } => input_error("dimension_mismatch", units.DimensionMismatch { from, to, from_dimension, to_dimension }.message(), json),
+    }
+}
+
+/// An exact decimal when the value terminates, else a fraction such as `5/9`.
+priv fn exact_text(x: rational.Rational) -> str {
+    x.to_exact_decimal_str() ?? x.to_str()
+}
+
+/// How `u` relates to its dimension's base unit, such as `1 km = 1000 m` or
+/// `K = F × 5/9 + 45967/180`.
+priv fn definition(u: units.Unit) -> str {
+    let base = u.dimension.base_id()
+    let off = u.offset()
+    if off.is_zero() { return "1 ${u.id} = ${exact_text(u.factor())} $base" }
+    let f = u.factor()
+    if f.is_one() { return "$base = ${u.id} + ${exact_text(off)}" }
+    "$base = ${u.id} × ${exact_text(f)} + ${exact_text(off)}"
+}
+
+priv fn unit_json(u: units.Unit) -> str {
+    "{\"id\":${q(u.id)},\"symbol\":${q(u.symbol)},\"name\":${q(u.name)},\"dimension\":${q(u.dimension.name())},\"system\":${q(u.system)},\"base\":${q(u.dimension.base_id())},\"factor\":${q(exact_text(u.factor()))},\"offset\":${q(exact_text(u.offset()))},\"symbols\":${q_list(u.symbols)},\"names\":${q_list(u.names)}}"
+}
+
+priv fn pad(s: str, width: u64) -> str {
+    let out = s.clone()
+    let n: u64 = 0
+    for i in 0..s.len() {
+        if (s.byte(i) & 0xC0) != 0x80 { n += 1 }
+    }
+    if n < width { out.push(std.text.repeat(" ", width - n)) }
+    out
+}
+
+priv fn list_cmd(rest: Vec<str>, json: bool) -> Outcome {
+    if rest.len() > 1 { return usage_error("list takes at most one dimension", json) }
+    let dims: Vec<units.Dimension> = units.dimensions()
+    if rest.len() == 1 {
+        let d = units.Dimension.parse(rest[0]) catch {
+            units.UnknownDimension { input } => { return input_error("unknown_dimension", units.UnknownDimension { input }.message(), json) },
+        }
+        dims = [d]
+    }
+    if json {
+        let rows: Vec<str> = []
+        for d in dims {
+            for u in units.list(d) { rows.push(unit_json(u)) }
+        }
+        return Outcome { code: 0, out: "[${std.text.join(rows, ",")}]\n" }
+    }
+    let out: str = ""
+    for d in dims {
+        if !out.is_empty() { out.push("\n") }
+        out.push("${d.name()} (base unit: ${d.base_id()})\n")
+        for u in units.list(d) {
+            out.push("  ${pad(u.id, 10)}${pad(u.symbol, 11)}${pad(u.name, 22)}${definition(u)}\n")
+        }
+    }
+    Outcome { code: 0, out }
+}
+
+priv fn info_cmd(rest: Vec<str>, json: bool) -> Outcome {
+    if rest.len() != 1 { return usage_error("info takes one unit; quote units with spaces", json) }
+    try {
+        let u = units.lookup(rest[0])?
+        if json { return Outcome { code: 0, out: "${unit_json(u)}\n" } }
+        let spellings: Vec<str> = []
+        for s in u.symbols { if !spellings.contains(s) { spellings.push(s.clone()) } }
+        for n in u.names { if !spellings.contains(n) { spellings.push(n.clone()) } }
+        let out = """
+            id:         ${u.id}
+            symbol:     ${u.symbol}
+            name:       ${u.name}
+            dimension:  ${u.dimension.name()}
+            system:     ${u.system}
+            definition: ${definition(u)}
+            spellings:  ${std.text.join(spellings, ", ")}
+            """
+        Outcome { code: 0, out }
+    } catch {
+        units.UnknownUnit { input } => input_error("unknown_unit", units.UnknownUnit { input }.message(), json),
+        units.AmbiguousUnit { input, choices } => input_error("ambiguous_unit", units.AmbiguousUnit { input, choices }.message(), json),
+    }
+}
+
+/// The program entry: run the arguments, print, and exit with the run's status.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let r = run(std.os.args())
+    if !r.err.is_empty() {
+        std.sys.Stdio.write_err_bytes(r.err) catch { std.sys.IoError { .. } => { return 1 } }
+    }
+    if !r.out.is_empty() {
+        std.sys.Stdio.write_out(r.out) catch { std.sys.IoError { .. } => { return 1 } }
+    }
+    r.code
+}

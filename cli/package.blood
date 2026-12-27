@@ -1,0 +1,10 @@
+Package {
+    name: "units_cli"
+    version: "0.1.0"
+    entry: "units_cli.main"
+    caps: [.Env, .Stdio]
+    deps: [
+        Dep { name: "units", source: .Path { path: "../units" }, caps: [] }
+        Dep { name: "rational", source: .Blood, caps: [] }
+    ]
+}
