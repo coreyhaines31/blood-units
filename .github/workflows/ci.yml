@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the pinned Blood toolchain
+        run: |
+          set -eu
+          ver=$(sed -n 's/.*toolchain: *"\([^"]*\)".*/\1/p' workspace.blood package.blood 2>/dev/null | head -n 1)
+          test -n "$ver"
+          echo "Blood $ver"
+          curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$ver/tools/install/install.sh"
+          sh install.sh --version "$ver"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Show versions
+        run: |
+          blood --version
+          clang --version | head -n 1
+
+      - name: Fetch packages
+        run: blood pkg fetch
+
+      - name: Check
+        run: blood check
+
+      - name: Test
+        run: blood test
+
+      - name: Build
+        run: blood build units_cli.main -o ./build/units
+
+      - name: CLI smoke test
+        run: |
+          set -eu
+          test "$(./build/units convert 10 km mi)" = "6.213712 mi"
+          test "$(./build/units convert 98.6 F C)" = "37 °C"
+          test "$(./build/units convert 1 imp-gal l)" = "4.54609 L"
+          test "$(./build/units convert 1536 MiB GiB)" = "1.5 GiB"
+          ./build/units list length
+          ./build/units convert -40 C F --json | python3 -m json.tool
+          ./build/units --help > /dev/null
+          if ./build/units convert 1 kg m; then echo "expected a dimension mismatch to fail"; exit 1; fi
+          if ./build/units convert abc m km; then echo "expected an invalid number to fail"; exit 1; fi

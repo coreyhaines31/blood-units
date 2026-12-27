@@ -1,0 +1,140 @@
+/// Finding units by name, parsing numbers, and converting values.
+namespace units
+
+/// Finds the unit `input` names.
+///
+/// Spaces, underscores and runs of hyphens count as one hyphen and dots are ignored, so
+/// `"fl oz"`, `"fl_oz"` and `"fl. oz."` are the same spelling. A symbol listed in
+/// `Unit.symbols` matches with its exact case (`MB` is a megabyte, `Mb` a megabit, `mm` a
+/// millimetre); every name in `Unit.names` matches ignoring ASCII case (`Kilometres`).
+/// Fails `AmbiguousUnit` for a bare `gal`, `qt`, `pt`, `cup` or `fl oz`, which differ between
+/// US customary and imperial, and for a case-sensitive symbol written with the wrong case.
+pub fn lookup(input: str) -> Unit fails { UnknownUnit, AmbiguousUnit } {
+    let spelled = normalize_spelling(input)
+    if spelled.is_empty() { fail UnknownUnit { input: input.clone() } }
+    let folded = std.text.ascii_lower_str(spelled)
+    let table = all()
+    let exact = table.find_index { u => u.symbols.contains(spelled) || u.id == spelled }
+    let named = table.find_index { u => u.names.contains(folded) }
+    let hit = exact ?? (named ?? std.u64.MAX)
+    if hit != std.u64.MAX {
+        return table[hit].clone()
+    }
+    let choices = ambiguous_choices(folded)
+    if choices.is_empty() {
+        for u in table {
+            for s in u.symbols {
+                if std.text.ascii_lower_str(s) == folded && !choices.contains(s) { choices.push(s.clone()) }
+            }
+        }
+    }
+    if !choices.is_empty() { fail AmbiguousUnit { input: input.clone(), choices } }
+    fail UnknownUnit { input: input.clone() }
+}
+
+/// Trims `s`, drops dots, and turns each run of spaces, underscores and hyphens into one hyphen.
+priv fn normalize_spelling(s: str) -> str {
+    let out: str = ""
+    let pending = false
+    for c in s.trim().chars() {
+        if c == '.' { continue }
+        if c == ' ' || c == '_' || c == '-' || c == '\t' {
+            pending = !out.is_empty()
+            continue
+        }
+        if pending { out.push("-") }
+        pending = false
+        std.text.push_scalar(mut out, c)
+    }
+    out
+}
+
+/// The longest number text `parse_value` accepts.
+pub const MAX_NUMBER_LEN: u64 = 64
+/// The largest decimal exponent magnitude `parse_value` accepts, as in `1e30`.
+pub const MAX_EXPONENT: u64 = 30
+
+/// Parses a number exactly: an integer (`-40`), a decimal (`98.6`, `.5`), scientific notation
+/// (`1.5e3`, with an exponent of at most `MAX_EXPONENT`), or a fraction (`1/3`). A leading `+`
+/// or `-` is allowed; spaces, digit separators, `nan` and `inf` are not.
+pub fn parse_value(s: str) -> rational.Rational fails { InvalidNumber } {
+    if s.len() == 0 || s.len() > MAX_NUMBER_LEN || !number_shape_ok(s) { fail InvalidNumber { input: s.clone() } }
+    rational.Rational.parse(s) catch {
+        std.Malformed { .. } => { fail InvalidNumber { input: s.clone() } },
+        std.DivByZero { .. } => { fail InvalidNumber { input: s.clone() } },
+    }
+}
+
+/// Checks the characters and the exponent size before handing `s` to the exact parser.
+priv fn number_shape_ok(s: str) -> bool {
+    let exp_digits: u64 = 0
+    let exp_value: u64 = 0
+    let in_exp = false
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = std.text.is_ascii_digit(c) || c == '.' || c == '+' || c == '-' || c == '/' || c == 'e' || c == 'E'
+        if !ok { return false }
+        if c == 'e' || c == 'E' {
+            in_exp = true
+        } else if in_exp && std.text.is_ascii_digit(c) {
+            exp_digits += 1
+            if exp_digits > 3 { return false }
+            exp_value = exp_value * 10 + (c - '0').to_u64()
+        }
+    }
+    exp_value <= MAX_EXPONENT
+}
+
+/// Converts `value` from unit `from` to unit `to`, exactly.
+pub fn convert_units(value: rational.Rational, from: Unit, to: Unit) -> rational.Rational fails { DimensionMismatch } {
+    if from.dimension != to.dimension {
+        fail DimensionMismatch { from: from.id.clone(), to: to.id.clone(), from_dimension: from.dimension, to_dimension: to.dimension }
+    }
+    let base = value.mul(from.factor()).add(from.offset())
+    base.sub(to.offset()).div(to.factor()) catch {
+        std.DivByZero { .. } => rational.Rational.zero(),
+    }
+}
+
+/// Converts `value` between two unit spellings, such as `convert(v, "km", "mi")`.
+pub fn convert(value: rational.Rational, from: str, to: str) -> rational.Rational fails { UnknownUnit, AmbiguousUnit, DimensionMismatch } {
+    let a = lookup(from)?
+    let b = lookup(to)?
+    convert_units(value, a, b)?
+}
+
+/// Parses `value` and converts it, as in `convert_text("98.6", "F", "C")`.
+pub fn convert_text(value: str, from: str, to: str) -> rational.Rational fails { InvalidNumber, UnknownUnit, AmbiguousUnit, DimensionMismatch } {
+    let v = parse_value(value)?
+    convert(v, from, to)?
+}
+
+/// The units `best_unit` chooses between for `u`, from small to large. A byte joins the
+/// binary ladder (B, KiB, MiB, ...); write `kB` or larger to stay with powers of 1000.
+pub fn ladder(u: Unit) -> Vec<Unit> {
+    let family = if u.family == "bytes" { "bytes-iec" } else { u.family.clone() }
+    let out: Vec<Unit> = []
+    if family.is_empty() { return out }
+    for c in move all() {
+        let joins = c.family == family || (c.family == "bytes" && (family == "bytes-iec" || family == "bytes-si"))
+        if joins { out.push(c) }
+    }
+    out
+}
+
+/// Picks the unit that shows `value` (measured in `u`) most readably: the largest unit on
+/// `u`'s ladder in which the value is at least 1, or the smallest when none is. Returns `u`
+/// itself for zero and for units without a ladder, such as temperatures.
+/// `best_unit(1536, MiB)` is `GiB`; `best_unit(1500, m)` is `km`.
+pub fn best_unit(value: rational.Rational, u: Unit) -> Unit {
+    let steps = ladder(u)
+    if steps.is_empty() || value.is_zero() { return u.clone() }
+    let size = value.abs()
+    let one = rational.Rational.one()
+    let pick: u64 = 0
+    for i in 0..steps.len() {
+        let there = convert_units(size, u, steps[i]) ?? rational.Rational.zero()
+        if there.ge(one) { pick = i }
+    }
+    steps[pick].clone()
+}

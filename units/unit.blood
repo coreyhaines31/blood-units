@@ -1,0 +1,155 @@
+/// Units of measure, their dimensions, and the errors this library reports.
+namespace units
+
+/// A physical dimension. Conversion only works between units of one dimension.
+@derive(Copy, std.Eq)
+pub enum Dimension {
+    Length
+    Mass
+    Volume
+    Temperature
+    Data
+}
+
+/// The lowercase name of `d`, such as `"length"`.
+pub fn Dimension.name(d: Dimension) -> str {
+    match d {
+        .Length => "length",
+        .Mass => "mass",
+        .Volume => "volume",
+        .Temperature => "temperature",
+        .Data => "data",
+    }
+}
+
+/// The id of the unit every value of `d` is converted through: `m`, `kg`, `m3`, `K` or `bit`.
+pub fn Dimension.base_id(d: Dimension) -> str {
+    match d {
+        .Length => "m",
+        .Mass => "kg",
+        .Volume => "m3",
+        .Temperature => "K",
+        .Data => "bit",
+    }
+}
+
+/// Every dimension, in a fixed order.
+pub fn dimensions() -> Vec<Dimension> {
+    [.Length, .Mass, .Volume, .Temperature, .Data]
+}
+
+/// Parses a dimension name, ignoring ASCII case (`"length"`, `"Mass"`, `"data"`).
+/// `"size"` and `"data-size"` also name `Data`, and `"temp"` names `Temperature`.
+pub fn Dimension.parse(s: str) -> Dimension fails { UnknownDimension } {
+    let n = std.text.ascii_lower_str(s.trim())
+    if n == "length" || n == "distance" { return .Length }
+    if n == "mass" || n == "weight" { return .Mass }
+    if n == "volume" { return .Volume }
+    if n == "temperature" || n == "temp" { return .Temperature }
+    if n == "data" || n == "size" || n == "data-size" || n == "data-sizes" { return .Data }
+    fail UnknownDimension { input: s.clone() }
+}
+
+/// A unit of measure.
+///
+/// A value `v` in this unit equals `v * factor + offset` in the dimension's base unit
+/// (see `Dimension.base_id`). `factor` and `offset` are exact fractions; only temperatures
+/// have a non-zero offset.
+pub struct Unit {
+    /// The canonical id, such as `km`, `us-gal` or `KiB`. `lookup(id)` always finds the unit.
+    pub id: str
+    /// The symbol printed after a formatted value, such as `km`, `US gal` or `°C`.
+    pub symbol: str
+    /// The singular English name, such as `kilometre`.
+    pub name: str
+    pub dimension: Dimension
+    /// Where the definition comes from: `SI`, `metric`, `international`, `US customary`,
+    /// `imperial` or `IEC`.
+    pub system: str
+    /// Spellings matched exactly, case included (`km`, `MB`, `Mb`).
+    pub symbols: Vec<str>
+    /// Lowercase spellings matched ignoring ASCII case (`kilometre`, `kilometers`).
+    pub names: Vec<str>
+    /// Units sharing a family form the ladder `best_unit` picks from; empty for none.
+    pub family: str = ""
+    /// The numerator and denominator of `factor`.
+    priv num: u64
+    priv den: u64
+    /// The numerator and denominator of `offset`.
+    priv off_num: u64 = 0
+    priv off_den: u64 = 1
+}
+
+/// The exact multiplier from this unit to its dimension's base unit.
+pub fn Unit.factor(u: Unit) -> rational.Rational {
+    exact_ratio(u.num, u.den)
+}
+
+/// The exact offset added after `factor` when converting to the base unit (zero except for
+/// Celsius and Fahrenheit).
+pub fn Unit.offset(u: Unit) -> rational.Rational {
+    exact_ratio(u.off_num, u.off_den)
+}
+
+/// `num / den` for a table entry, whose denominators are never zero.
+priv fn exact_ratio(num: u64, den: u64) -> rational.Rational {
+    rational.Rational.from_signed_u64(false, num, den) catch {
+        std.DivByZero { .. } => rational.Rational.zero(),
+    }
+}
+
+/// No unit has this spelling.
+pub struct UnknownUnit {
+    pub input: str
+}
+
+/// The spelling could mean more than one unit, or names a unit only with different case.
+pub struct AmbiguousUnit {
+    pub input: str
+    /// Ids or symbols to write instead.
+    pub choices: Vec<str>
+}
+
+/// The two units measure different dimensions, such as `kg` and `m`.
+pub struct DimensionMismatch {
+    pub from: str
+    pub to: str
+    pub from_dimension: Dimension
+    pub to_dimension: Dimension
+}
+
+/// The text is not a number this library accepts.
+pub struct InvalidNumber {
+    pub input: str
+}
+
+/// No dimension has this name.
+pub struct UnknownDimension {
+    pub input: str
+}
+
+/// A one-line English description of the failure.
+pub fn UnknownUnit.message(e: UnknownUnit) -> str {
+    "unknown unit \"${e.input}\" (run `units list` to see supported units)"
+}
+
+/// A one-line English description of the failure.
+pub fn AmbiguousUnit.message(e: AmbiguousUnit) -> str {
+    let options = std.text.join(e.choices, " or ")
+    "ambiguous unit \"${e.input}\": write $options"
+}
+
+/// A one-line English description of the failure.
+pub fn DimensionMismatch.message(e: DimensionMismatch) -> str {
+    "cannot convert ${e.from} (${e.from_dimension.name()}) to ${e.to} (${e.to_dimension.name()})"
+}
+
+/// A one-line English description of the failure.
+pub fn InvalidNumber.message(e: InvalidNumber) -> str {
+    "invalid number \"${e.input}\""
+}
+
+/// A one-line English description of the failure.
+pub fn UnknownDimension.message(e: UnknownDimension) -> str {
+    "unknown dimension \"${e.input}\" (use length, mass, volume, temperature or data)"
+}

@@ -1,0 +1,121 @@
+/// The unit table. Every factor below is encoded from a published definition and is exact:
+///
+/// - SI and metric prefixes: powers of ten of the metre, kilogram, litre (1 L = 1/1000 m³) and
+///   kelvin (0 °C = 273.15 K).
+/// - The 1959 international yard and pound agreement: 1 yd = 0.9144 m and
+///   1 lb = 0.45359237 kg; so 1 in = 25.4 mm, 1 ft = 0.3048 m and 1 mi = 1760 yd = 1609.344 m.
+/// - The international nautical mile: 1852 m.
+/// - US customary volume: 1 US gal = 231 in³ = 3.785411784 L; qt = gal/4, pt = gal/8,
+///   cup = gal/16, fl oz = gal/128, tbsp = fl oz/2, tsp = tbsp/3.
+/// - Imperial volume (UK Weights and Measures Act 1985): 1 imp gal = 4.54609 L; qt = gal/4,
+///   pt = gal/8, fl oz = gal/160; the imperial cup is half a pint (10 imp fl oz).
+/// - Avoirdupois: 1 oz = lb/16, 1 st = 14 lb.
+/// - Fahrenheit: °F = °C × 9/5 + 32, so K = (°F + 459.67) × 5/9.
+/// - Data: 1 B = 8 bit; SI prefixes are powers of 1000 and IEC 80000-13 binary prefixes are
+///   powers of 1024.
+namespace units
+
+/// Every supported unit, grouped by dimension and, within a family, from small to large.
+pub fn all() -> Vec<Unit> {
+    let v: Vec<Unit> = []
+    push_length(mut v)
+    push_mass(mut v)
+    push_volume(mut v)
+    push_temperature(mut v)
+    push_data(mut v)
+    v
+}
+
+priv fn push_length(mut v: Vec<Unit>) {
+    v.push(Unit { id: "mm", symbol: "mm", name: "millimetre", dimension: .Length, system: "SI", family: "metric", num: 1, den: 1000, symbols: ["mm"], names: ["millimetre", "millimetres", "millimeter", "millimeters"] })
+    v.push(Unit { id: "cm", symbol: "cm", name: "centimetre", dimension: .Length, system: "SI", family: "metric", num: 1, den: 100, symbols: ["cm"], names: ["cm", "centimetre", "centimetres", "centimeter", "centimeters"] })
+    v.push(Unit { id: "m", symbol: "m", name: "metre", dimension: .Length, system: "SI", family: "metric", num: 1, den: 1, symbols: ["m"], names: ["metre", "metres", "meter", "meters"] })
+    v.push(Unit { id: "km", symbol: "km", name: "kilometre", dimension: .Length, system: "SI", family: "metric", num: 1000, den: 1, symbols: ["km"], names: ["km", "kilometre", "kilometres", "kilometer", "kilometers"] })
+    v.push(Unit { id: "in", symbol: "in", name: "inch", dimension: .Length, system: "international", family: "imperial-length", num: 254, den: 10000, symbols: ["in", "\""], names: ["in", "inch", "inches"] })
+    v.push(Unit { id: "ft", symbol: "ft", name: "foot", dimension: .Length, system: "international", family: "imperial-length", num: 3048, den: 10000, symbols: ["ft", "'"], names: ["ft", "foot", "feet"] })
+    v.push(Unit { id: "yd", symbol: "yd", name: "yard", dimension: .Length, system: "international", family: "imperial-length", num: 9144, den: 10000, symbols: ["yd"], names: ["yd", "yds", "yard", "yards"] })
+    v.push(Unit { id: "mi", symbol: "mi", name: "mile", dimension: .Length, system: "international", family: "imperial-length", num: 1609344, den: 1000, symbols: ["mi"], names: ["mi", "mile", "miles", "statute-mile", "statute-miles"] })
+    v.push(Unit { id: "nmi", symbol: "nmi", name: "nautical mile", dimension: .Length, system: "international", num: 1852, den: 1, symbols: ["nmi", "NM"], names: ["nmi", "nautical-mile", "nautical-miles"] })
+}
+
+priv fn push_mass(mut v: Vec<Unit>) {
+    v.push(Unit { id: "mg", symbol: "mg", name: "milligram", dimension: .Mass, system: "SI", family: "metric", num: 1, den: 1000000, symbols: ["mg"], names: ["milligram", "milligrams", "milligramme", "milligrammes"] })
+    v.push(Unit { id: "g", symbol: "g", name: "gram", dimension: .Mass, system: "SI", family: "metric", num: 1, den: 1000, symbols: ["g"], names: ["g", "gram", "grams", "gramme", "grammes"] })
+    v.push(Unit { id: "kg", symbol: "kg", name: "kilogram", dimension: .Mass, system: "SI", family: "metric", num: 1, den: 1, symbols: ["kg"], names: ["kg", "kgs", "kilogram", "kilograms", "kilogramme", "kilogrammes", "kilo", "kilos"] })
+    v.push(Unit { id: "t", symbol: "t", name: "tonne", dimension: .Mass, system: "metric", family: "metric", num: 1000, den: 1, symbols: ["t"], names: ["t", "tonne", "tonnes", "metric-ton", "metric-tons"] })
+    v.push(Unit { id: "oz", symbol: "oz", name: "ounce", dimension: .Mass, system: "international", family: "avoirdupois", num: 45359237, den: 1600000000, symbols: ["oz"], names: ["oz", "ounce", "ounces"] })
+    v.push(Unit { id: "lb", symbol: "lb", name: "pound", dimension: .Mass, system: "international", family: "avoirdupois", num: 45359237, den: 100000000, symbols: ["lb"], names: ["lb", "lbs", "pound", "pounds"] })
+    v.push(Unit { id: "st", symbol: "st", name: "stone", dimension: .Mass, system: "imperial", num: 635029318, den: 100000000, symbols: ["st"], names: ["st", "stone", "stones"] })
+}
+
+// US gallon in m³: 231 in³ = 231 × 0.0254³ m³ = 3785411784 / 10^12.
+const US_GAL_NUM: u64 = 3785411784
+const US_GAL_DEN: u64 = 1000000000000
+
+// Imperial gallon in m³: 4.54609 L = 454609 / 10^8.
+const IMP_GAL_NUM: u64 = 454609
+const IMP_GAL_DEN: u64 = 100000000
+
+priv fn push_volume(mut v: Vec<Unit>) {
+    v.push(Unit { id: "ml", symbol: "mL", name: "millilitre", dimension: .Volume, system: "metric", family: "metric", num: 1, den: 1000000, symbols: ["ml", "mL"], names: ["millilitre", "millilitres", "milliliter", "milliliters"] })
+    v.push(Unit { id: "l", symbol: "L", name: "litre", dimension: .Volume, system: "metric", family: "metric", num: 1, den: 1000, symbols: ["l", "L"], names: ["l", "litre", "litres", "liter", "liters"] })
+    v.push(Unit { id: "m3", symbol: "m³", name: "cubic metre", dimension: .Volume, system: "SI", family: "metric", num: 1, den: 1, symbols: ["m3", "m³", "m^3"], names: ["cubic-metre", "cubic-metres", "cubic-meter", "cubic-meters"] })
+    v.push(Unit { id: "us-tsp", symbol: "US tsp", name: "US teaspoon", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 768, symbols: [], names: ["us-tsp", "tsp", "tsps", "teaspoon", "teaspoons", "us-teaspoon", "us-teaspoons"] })
+    v.push(Unit { id: "us-tbsp", symbol: "US tbsp", name: "US tablespoon", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 256, symbols: [], names: ["us-tbsp", "tbsp", "tbsps", "tablespoon", "tablespoons", "us-tablespoon", "us-tablespoons"] })
+    v.push(Unit { id: "us-fl-oz", symbol: "US fl oz", name: "US fluid ounce", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 128, symbols: [], names: ["us-fl-oz", "us-floz", "us-fluid-ounce", "us-fluid-ounces", "fl-oz-us"] })
+    v.push(Unit { id: "us-cup", symbol: "US cup", name: "US cup", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 16, symbols: [], names: ["us-cup", "us-cups", "cup-us"] })
+    v.push(Unit { id: "us-pt", symbol: "US pt", name: "US pint", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 8, symbols: [], names: ["us-pt", "us-pint", "us-pints", "pt-us"] })
+    v.push(Unit { id: "us-qt", symbol: "US qt", name: "US quart", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN * 4, symbols: [], names: ["us-qt", "us-quart", "us-quarts", "qt-us"] })
+    v.push(Unit { id: "us-gal", symbol: "US gal", name: "US gallon", dimension: .Volume, system: "US customary", family: "us-volume", num: US_GAL_NUM, den: US_GAL_DEN, symbols: [], names: ["us-gal", "us-gallon", "us-gallons", "gal-us"] })
+    v.push(Unit { id: "imp-fl-oz", symbol: "imp fl oz", name: "imperial fluid ounce", dimension: .Volume, system: "imperial", family: "imperial-volume", num: IMP_GAL_NUM, den: IMP_GAL_DEN * 160, symbols: [], names: ["imp-fl-oz", "imp-floz", "imperial-fl-oz", "imperial-fluid-ounce", "imperial-fluid-ounces", "uk-fl-oz"] })
+    v.push(Unit { id: "imp-cup", symbol: "imp cup", name: "imperial cup", dimension: .Volume, system: "imperial", family: "imperial-volume", num: IMP_GAL_NUM, den: IMP_GAL_DEN * 16, symbols: [], names: ["imp-cup", "imp-cups", "imperial-cup", "imperial-cups", "uk-cup"] })
+    v.push(Unit { id: "imp-pt", symbol: "imp pt", name: "imperial pint", dimension: .Volume, system: "imperial", family: "imperial-volume", num: IMP_GAL_NUM, den: IMP_GAL_DEN * 8, symbols: [], names: ["imp-pt", "imperial-pint", "imperial-pints", "uk-pint", "uk-pt"] })
+    v.push(Unit { id: "imp-qt", symbol: "imp qt", name: "imperial quart", dimension: .Volume, system: "imperial", family: "imperial-volume", num: IMP_GAL_NUM, den: IMP_GAL_DEN * 4, symbols: [], names: ["imp-qt", "imperial-quart", "imperial-quarts", "uk-quart", "uk-qt"] })
+    v.push(Unit { id: "imp-gal", symbol: "imp gal", name: "imperial gallon", dimension: .Volume, system: "imperial", family: "imperial-volume", num: IMP_GAL_NUM, den: IMP_GAL_DEN, symbols: [], names: ["imp-gal", "imperial-gallon", "imperial-gallons", "uk-gal", "uk-gallon", "uk-gallons"] })
+}
+
+priv fn push_temperature(mut v: Vec<Unit>) {
+    v.push(Unit { id: "C", symbol: "°C", name: "degree Celsius", dimension: .Temperature, system: "SI", num: 1, den: 1, off_num: 27315, off_den: 100, symbols: ["C", "°C", "℃"], names: ["c", "°c", "degc", "deg-c", "celsius", "degree-celsius", "degrees-celsius", "centigrade"] })
+    v.push(Unit { id: "F", symbol: "°F", name: "degree Fahrenheit", dimension: .Temperature, system: "US customary", num: 5, den: 9, off_num: 45967, off_den: 180, symbols: ["F", "°F", "℉"], names: ["f", "°f", "degf", "deg-f", "fahrenheit", "degree-fahrenheit", "degrees-fahrenheit"] })
+    v.push(Unit { id: "K", symbol: "K", name: "kelvin", dimension: .Temperature, system: "SI", num: 1, den: 1, symbols: ["K"], names: ["k", "kelvin", "kelvins"] })
+}
+
+// Data sizes are case-sensitive symbols (`MB` is a megabyte, `Mb` a megabit); their names
+// ignore case.
+priv fn push_data(mut v: Vec<Unit>) {
+    v.push(Unit { id: "bit", symbol: "bit", name: "bit", dimension: .Data, system: "IEC", family: "bits", num: 1, den: 1, symbols: ["b"], names: ["bit", "bits"] })
+    v.push(Unit { id: "kbit", symbol: "kbit", name: "kilobit", dimension: .Data, system: "SI", family: "bits", num: 1000, den: 1, symbols: ["kb", "Kb"], names: ["kbit", "kbits", "kilobit", "kilobits"] })
+    v.push(Unit { id: "Mbit", symbol: "Mbit", name: "megabit", dimension: .Data, system: "SI", family: "bits", num: 1000000, den: 1, symbols: ["Mb"], names: ["mbit", "mbits", "megabit", "megabits"] })
+    v.push(Unit { id: "Gbit", symbol: "Gbit", name: "gigabit", dimension: .Data, system: "SI", family: "bits", num: 1000000000, den: 1, symbols: ["Gb"], names: ["gbit", "gbits", "gigabit", "gigabits"] })
+    v.push(Unit { id: "Tbit", symbol: "Tbit", name: "terabit", dimension: .Data, system: "SI", family: "bits", num: 1000000000000, den: 1, symbols: ["Tb"], names: ["tbit", "tbits", "terabit", "terabits"] })
+    v.push(Unit { id: "B", symbol: "B", name: "byte", dimension: .Data, system: "IEC", family: "bytes", num: 8, den: 1, symbols: ["B"], names: ["byte", "bytes", "octet", "octets"] })
+    v.push(Unit { id: "kB", symbol: "kB", name: "kilobyte", dimension: .Data, system: "SI", family: "bytes-si", num: 8000, den: 1, symbols: ["kB", "KB"], names: ["kilobyte", "kilobytes"] })
+    v.push(Unit { id: "MB", symbol: "MB", name: "megabyte", dimension: .Data, system: "SI", family: "bytes-si", num: 8000000, den: 1, symbols: ["MB"], names: ["megabyte", "megabytes"] })
+    v.push(Unit { id: "GB", symbol: "GB", name: "gigabyte", dimension: .Data, system: "SI", family: "bytes-si", num: 8000000000, den: 1, symbols: ["GB"], names: ["gigabyte", "gigabytes"] })
+    v.push(Unit { id: "TB", symbol: "TB", name: "terabyte", dimension: .Data, system: "SI", family: "bytes-si", num: 8000000000000, den: 1, symbols: ["TB"], names: ["terabyte", "terabytes"] })
+    v.push(Unit { id: "KiB", symbol: "KiB", name: "kibibyte", dimension: .Data, system: "IEC", family: "bytes-iec", num: 8192, den: 1, symbols: ["KiB"], names: ["kibibyte", "kibibytes"] })
+    v.push(Unit { id: "MiB", symbol: "MiB", name: "mebibyte", dimension: .Data, system: "IEC", family: "bytes-iec", num: 8388608, den: 1, symbols: ["MiB"], names: ["mebibyte", "mebibytes"] })
+    v.push(Unit { id: "GiB", symbol: "GiB", name: "gibibyte", dimension: .Data, system: "IEC", family: "bytes-iec", num: 8589934592, den: 1, symbols: ["GiB"], names: ["gibibyte", "gibibytes"] })
+    v.push(Unit { id: "TiB", symbol: "TiB", name: "tebibyte", dimension: .Data, system: "IEC", family: "bytes-iec", num: 8796093022208, den: 1, symbols: ["TiB"], names: ["tebibyte", "tebibytes"] })
+}
+
+/// Spellings that name a quantity measured differently in US customary and imperial units,
+/// with the ids to write instead. Matched ignoring ASCII case.
+priv fn ambiguous_choices(folded: str) -> Vec<str> {
+    if folded == "gal" || folded == "gals" || folded == "gallon" || folded == "gallons" { return ["us-gal", "imp-gal"] }
+    if folded == "qt" || folded == "qts" || folded == "quart" || folded == "quarts" { return ["us-qt", "imp-qt"] }
+    if folded == "pt" || folded == "pts" || folded == "pint" || folded == "pints" { return ["us-pt", "imp-pt"] }
+    if folded == "cup" || folded == "cups" { return ["us-cup", "imp-cup"] }
+    if folded == "fl-oz" || folded == "floz" || folded == "fluid-ounce" || folded == "fluid-ounces" { return ["us-fl-oz", "imp-fl-oz"] }
+    if folded == "ton" || folded == "tons" { return ["t"] }
+    []
+}
+
+/// The units of one dimension, in table order.
+pub fn list(d: Dimension) -> Vec<Unit> {
+    let out: Vec<Unit> = []
+    for u in move all() {
+        if u.dimension == d { out.push(u) }
+    }
+    out
+}

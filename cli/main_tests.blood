@@ -1,0 +1,91 @@
+namespace units_cli
+
+test "convert prints the result and the target symbol" {
+    assert run(["convert", "10", "km", "mi"]).out == "6.213712 mi\n"
+    assert run(["convert", "98.6", "F", "C"]).out == "37 °C\n"
+    assert run(["convert", "1", "imp-gal", "l"]).out == "4.54609 L\n"
+    assert run(["convert", "1536", "MiB", "GiB"]).out == "1.5 GiB\n"
+    assert run(["convert", "-40", "C", "F"]).out == "-40 °F\n"
+    assert run(["convert", "1", "us-gal", "l"]).code == 0
+}
+
+test "convert picks a readable unit without a target or with auto" {
+    assert run(["convert", "1536", "MiB"]).out == "1.5 GiB\n"
+    assert run(["convert", "2500", "m", "auto"]).out == "2.5 km\n"
+}
+
+test "decimals fix the digits after the point" {
+    assert run(["convert", "1", "m", "ft", "--decimals", "3"]).out == "3.281 ft\n"
+    assert run(["convert", "1", "m", "ft", "--decimals=0"]).out == "3 ft\n"
+    assert run(["-d", "2", "convert", "1536", "MiB", "GiB"]).out == "1.50 GiB\n"
+    let bad = run(["convert", "1", "m", "ft", "--decimals", "31"])
+    assert bad.code == 2 && bad.out.is_empty() && bad.err.contains("--decimals")
+    assert run(["convert", "1", "m", "ft", "-d"]).code == 2
+}
+
+test "json output for a conversion" {
+    let r = run(["convert", "10", "km", "mi", "--json"])
+    assert r.code == 0
+    assert r.out == "{\"value\":\"10\",\"from\":\"km\",\"to\":\"mi\",\"dimension\":\"length\",\"result\":6.213712,\"text\":\"6.213712 mi\",\"exact\":\"78125/12573\"}\n"
+    let t = run(["--json", "convert", "100", "C", "K"])
+    assert t.out.contains("\"result\":373.15") && t.out.contains("\"exact\":\"373.15\"")
+}
+
+test "bad input exits 1 with a message" {
+    let mismatch = run(["convert", "1", "kg", "m"])
+    assert mismatch.code == 1 && mismatch.out.is_empty()
+    assert mismatch.err == "units: cannot convert kg (mass) to m (length)\n"
+    let unknown = run(["convert", "1", "furlong", "m"])
+    assert unknown.code == 1 && unknown.err.contains("unknown unit \"furlong\"")
+    let number = run(["convert", "1.2.3", "m", "km"])
+    assert number.code == 1 && number.err == "units: invalid number \"1.2.3\"\n"
+    let gal = run(["convert", "1", "gal", "l"])
+    assert gal.code == 1 && gal.err.contains("us-gal or imp-gal")
+    assert run(["list", "speed"]).code == 1
+    assert run(["info", "parsec"]).code == 1
+}
+
+test "bad input with json reports the error as json" {
+    let r = run(["convert", "1", "kg", "m", "--json"])
+    assert r.code == 1 && r.err.is_empty()
+    assert r.out == "{\"error\":{\"code\":\"dimension_mismatch\",\"message\":\"cannot convert kg (mass) to m (length)\"}}\n"
+    assert run(["convert", "x", "m", "km", "--json"]).out.contains("\"code\":\"invalid_number\"")
+    assert run(["frobnicate", "--json"]).out.contains("\"code\":\"usage\"")
+}
+
+test "usage errors exit 2" {
+    assert run([]).code == 2
+    assert run(["frobnicate"]).code == 2
+    assert run(["convert", "1"]).code == 2
+    assert run(["convert", "1", "us", "fl", "oz", "ml"]).code == 2
+    assert run(["convert", "1", "m", "ft", "--bogus"]).code == 2
+    assert run(["list", "length", "mass"]).code == 2
+}
+
+test "help and version" {
+    let h = run(["--help"])
+    assert h.code == 0 && h.out.contains("units convert <value> <from>") && h.out.contains("--json")
+    assert run(["help"]).out == h.out
+    assert run(["convert", "-h"]).code == 0
+    assert run(["--version"]).out == "units $VERSION\n"
+}
+
+test "list prints units with their definitions" {
+    let r = run(["list", "length"])
+    assert r.code == 0
+    assert r.out.contains("1 mi = 1609.344 m")
+    assert !r.out.contains("kg")
+    let t = run(["list", "temperature"]).out
+    assert t.contains("K = C + 273.15") && t.contains("K = F × 5/9 + 45967/180")
+    let all = run(["list"]).out
+    assert all.contains("length (base unit: m)") && all.contains("data (base unit: bit)")
+}
+
+test "list and info as json" {
+    let j = run(["list", "mass", "--json"]).out
+    assert j.starts_with("[{\"id\":\"mg\"") && j.contains("\"factor\":\"0.45359237\"")
+    let i = run(["info", "kilometres", "--json"]).out
+    assert i.starts_with("{\"id\":\"km\",\"symbol\":\"km\",\"name\":\"kilometre\",\"dimension\":\"length\"")
+    let text = run(["info", "lbs"]).out
+    assert text.contains("definition: 1 lb = 0.45359237 kg")
+}

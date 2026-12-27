@@ -1,0 +1,50 @@
+/// Formatting values with a number of decimals and a unit symbol.
+namespace units
+
+/// The most digits after the decimal point the formatters print.
+pub const MAX_DECIMALS: u64 = 30
+
+/// `x` with exactly `decimals` digits after the point, rounding halves away from zero
+/// (`2.5` to `3`, `-2.5` to `-3`). A value that rounds to zero prints without a sign.
+pub fn format_number(x: rational.Rational, decimals: u64) -> str requires decimals <= MAX_DECIMALS {
+    let s = x.to_decimal_str(decimals)
+    if s.starts_with("-") && is_all_zero(s) { s[1..].clone() } else { s }
+}
+
+/// `x` rounded to at most `max_decimals` digits after the point, without trailing zeros:
+/// `format_number_trimmed(1.5, 6)` is `"1.5"` and `format_number_trimmed(2, 6)` is `"2"`.
+pub fn format_number_trimmed(x: rational.Rational, max_decimals: u64) -> str requires max_decimals <= MAX_DECIMALS {
+    let s = format_number(x, max_decimals)
+    if !s.contains(".") { return s }
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '0' { end -= 1 }
+    if end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    s[0..end].clone()
+}
+
+priv fn is_all_zero(s: str) -> bool {
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c != '-' && c != '.' && c != '0' { return false }
+    }
+    true
+}
+
+/// `x` with exactly `decimals` digits and `u`'s symbol: `format(1.5, GiB, 2)` is `"1.50 GiB"`.
+pub fn format(x: rational.Rational, u: Unit, decimals: u64) -> str requires decimals <= MAX_DECIMALS {
+    "${format_number(x, decimals)} ${u.symbol}"
+}
+
+/// `x` with at most `max_decimals` digits and `u`'s symbol: `format_trimmed(37, C, 2)` is
+/// `"37 °C"`.
+pub fn format_trimmed(x: rational.Rational, u: Unit, max_decimals: u64) -> str requires max_decimals <= MAX_DECIMALS {
+    "${format_number_trimmed(x, max_decimals)} ${u.symbol}"
+}
+
+/// `x` (measured in `u`) converted to `best_unit` and formatted with at most `max_decimals`
+/// digits: `format_best(1536, MiB, 2)` is `"1.5 GiB"`.
+pub fn format_best(x: rational.Rational, u: Unit, max_decimals: u64) -> str requires max_decimals <= MAX_DECIMALS {
+    let target = best_unit(x, u)
+    let shown = convert_units(x, u, target) ?? x.clone()
+    format_trimmed(shown, target, max_decimals)
+}
